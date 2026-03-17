@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>阿拉伯數字嚴格筆順練習 - 跨裝置版</title>
+    <style>
+        body {
+            font-family: "Microsoft JhengHei", Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f0f4f8;
+            margin: 0;
+            padding: 10px; /* 手機版減少留白 */
+        }
+        h1 { color: #333; margin-bottom: 10px; font-size: 24px; text-align: center; }
+        .info { color: #666; margin-bottom: 20px; font-size: 14px; text-align: center; }
+        .controls {
+            margin-bottom: 20px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap; /* 手機版自動換行 */
+            justify-content: center;
+        }
+        select, button {
+            font-size: 18px;
+            padding: 8px 16px;
+            border-radius: 8px;
+            border: 1px solid #ccc;
+            cursor: pointer;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            transition: 0.2s;
+        }
+        button:hover { background-color: #45a049; }
+        
+        /* 【重點更新】讓畫布容器在手機上能自動縮放 */
+        #canvasContainer {
+            width: 100%;
+            max-width: 400px; /* 電腦端最大還是 400px */
+            position: relative;
+            display: flex;
+            justify-content: center;
+        }
+        #drawCanvas {
+            width: 100%; /* 跟隨容器寬度縮放 */
+            height: auto;
+            background-color: white;
+            border: 2px solid #333;
+            border-radius: 10px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+            cursor: crosshair;
+            touch-action: none; /* 防止手機滑動 */
+        }
+        #message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 36px;
+            color: #FF5722;
+            font-weight: bold;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.2);
+            display: none;
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>數字嚴格筆順練習</h1>
+    <div class="info">💡 7 使用采風體，其餘使用兒風體；已優化手機版面與大屏顯示。</div>
+
+    <div class="controls">
+        <label for="numberSelect">選擇數字：</label>
+        <select id="numberSelect">
+            <option value="0">0</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+            <option value="9">9</option>
+        </select>
+        <button id="clearBtn">清除重寫</button>
+    </div>
+
+    <div id="canvasContainer">
+        <canvas id="drawCanvas" width="400" height="400"></canvas>
+        <div id="message">很棒！完成！</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('drawCanvas');
+        const ctx = canvas.getContext('2d');
+        const numberSelect = document.getElementById('numberSelect');
+        const clearBtn = document.getElementById('clearBtn');
+        const messageDiv = document.getElementById('message');
+
+        const numberPaths = {
+            "0": [ [[200,90], [130,130], [120,215], [130,300], [200,340], [270,300], [280,215], [270,130], [200,90]] ],
+            "1": [ [[190,95], [200,215], [200,335]] ], 
+            "2": [ [[120,135], [200,85], [270,135], [230,220], [120,320], [280,320]] ],
+            "3": [ [[130,120], [200,85], [260,130], [210,195], [270,250], [200,335], [120,290]] ],
+            "4": [ [[240,85], [110,250], [280,250]], [[240,85], [240,335]] ],
+            "5": [ [[150,95], [140,190], [230,180], [280,240], [200,335], [120,280]], [[150,95], [270,95]] ],
+            "6": [ [[250,85], [160,160], [130,260], [190,335], [260,270], [210,210], [140,240]] ],
+            "7": [ [[120,90], [115,190]], [[120,105], [270,105], [180,335]] ],
+            "8": [ [[230,100], [200,85], [140,140], [200,200], [260,260], [200,340], [140,280], [200,200], [230,100]] ],
+            "9": [ [[240,130], [200,90], [140,150], [200,220], [250,160], [240,260], [200,340]] ]
+        };
+
+        let currentNum = "0";
+        let strokeIdx = 0;
+        let ptIdx = 0;
+        let isDrawing = false;
+        let isFinished = false;
+        let showError = false;
+        
+        let completedStrokes = []; 
+        let userPath = [];         
+
+        const HIT_RADIUS = 50; 
+
+        function init() {
+            currentNum = numberSelect.value;
+            strokeIdx = 0;
+            ptIdx = 0;
+            isDrawing = false;
+            isFinished = false;
+            showError = false;
+            completedStrokes = [];
+            userPath = [];
+            messageDiv.style.display = 'none';
+            render();
+        }
+
+        function getDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p1.x - p2[0], 2) + Math.pow(p1.y - p2[1], 2));
+        }
+
+        // 【重點更新】修正手機縮放後的座標換算
+        function getPosition(e) {
+            const rect = canvas.getBoundingClientRect();
+            // 算出 CSS 顯示尺寸與內部 400x400 解析度的比例
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            
+            let clientX, clientY;
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            
+            return { 
+                x: (clientX - rect.left) * scaleX, 
+                y: (clientY - rect.top) * scaleY 
+            };
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGrid();
+            drawBackgroundText(); 
+            drawCompleted();
+            drawCurrentUserPath();
+            
+            if (!isFinished) {
+                drawHintPoint();
+            } else {
+                messageDiv.style.display = 'block';
+            }
+        }
+
+        function drawGrid() {
+            ctx.save();
+            ctx.strokeStyle = '#ffcccc';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath(); ctx.moveTo(200, 0); ctx.lineTo(200, 400); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, 200); ctx.lineTo(400, 200); ctx.stroke();
+            ctx.restore();
+        }
+
+        function drawBackgroundText() {
+            ctx.save();
+            if (currentNum === "7") {
+                ctx.font = '300px "華康采風體W3", "DFKai-SB", "BiauKai", "Kaiti TC", cursive';
+            } else {
+                ctx.font = '300px "華康兒風體W4(P)", "華康采風體W3", "DFKai-SB", "BiauKai", "Kaiti TC", cursive';
+            }
+            
+            // 【重點更新】加深顏色並提高不透明度，適應大螢幕
+            ctx.fillStyle = 'rgba(150, 150, 150, 0.7)'; 
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(currentNum, canvas.width / 2, canvas.height / 2 + 15);
+            ctx.restore();
+        }
+
+        function drawCompleted() {
+            ctx.save();
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 24;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            completedStrokes.forEach(stroke => {
+                if(stroke.length < 2) return;
+                ctx.beginPath();
+                ctx.moveTo(stroke[0].x, stroke[0].y);
+                for (let i = 1; i < stroke.length; i++) {
+                    ctx.lineTo(stroke[i].x, stroke[i].y);
+                }
+                ctx.stroke();
+            });
+            ctx.restore();
+        }
+
+        function drawCurrentUserPath() {
+            if (userPath.length < 2) return;
+            ctx.save();
+            ctx.strokeStyle = '#666'; 
+            ctx.lineWidth = 24;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(userPath[0].x, userPath[0].y);
+            for (let i = 1; i < userPath.length; i++) {
+                ctx.lineTo(userPath[i].x, userPath[i].y);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function drawHintPoint() {
+            const targetPos = numberPaths[currentNum][strokeIdx][ptIdx];
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(targetPos[0], targetPos[1], 15, 0, Math.PI * 2);
+            ctx.fillStyle = showError ? '#ff3b30' : '#34c759'; 
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.arc(targetPos[0], targetPos[1], HIT_RADIUS, 0, Math.PI * 2);
+            ctx.fillStyle = showError ? 'rgba(255, 59, 48, 0.2)' : 'rgba(52, 199, 89, 0.2)';
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function startDrawing(e) {
+            e.preventDefault();
+            if (isFinished) return;
+            
+            const pos = getPosition(e);
+            const target = numberPaths[currentNum][strokeIdx][ptIdx];
+
+            if (getDistance(pos, target) <= HIT_RADIUS) {
+                isDrawing = true;
+                userPath.push(pos);
+                ptIdx++; 
+                render();
+            } else {
+                triggerError();
+            }
+        }
+
+        function draw(e) {
+            e.preventDefault();
+            if (!isDrawing || isFinished) return;
+
+            const pos = getPosition(e);
+            userPath.push(pos);
+
+            const target = numberPaths[currentNum][strokeIdx][ptIdx];
+            
+            if (getDistance(pos, target) <= HIT_RADIUS) {
+                ptIdx++; 
+                
+                if (ptIdx >= numberPaths[currentNum][strokeIdx].length) {
+                    completedStrokes.push([...userPath]); 
+                    userPath = []; 
+                    strokeIdx++;   
+                    ptIdx = 0;     
+                    isDrawing = false; 
+                    
+                    if (strokeIdx >= numberPaths[currentNum].length) {
+                        isFinished = true;
+                    }
+                }
+            }
+            render();
+        }
+
+        function stopDrawing(e) {
+            if (!isDrawing) return;
+            e.preventDefault();
+            
+            isDrawing = false;
+            userPath = [];
+            ptIdx = 0; 
+            triggerError(); 
+        }
+
+        function triggerError() {
+            showError = true;
+            render();
+            setTimeout(() => {
+                showError = false;
+                render();
+            }, 300); 
+        }
+
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseout', stopDrawing);
+
+        canvas.addEventListener('touchstart', startDrawing, {passive: false});
+        canvas.addEventListener('touchmove', draw, {passive: false});
+        canvas.addEventListener('touchend', stopDrawing);
+        canvas.addEventListener('touchcancel', stopDrawing);
+
+        numberSelect.addEventListener('change', init);
+        clearBtn.addEventListener('click', init);
+
+        init();
+    </script>
+</body>
+</html>
